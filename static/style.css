@@ -76,6 +76,39 @@ h1 {
 
 .power-btn svg { width: 20px; height: 20px; }
 
+.reconnect-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: border-color 0.2s, color 0.2s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.reconnect-btn svg { width: 15px; height: 15px; }
+.reconnect-btn:hover  { color: var(--text); border-color: #4a4035; }
+.reconnect-btn:active { color: var(--amber); }
+
+.reconnect-btn.spinning svg {
+  animation: spin 0.7s linear infinite;
+}
+
+.reconnect-btn.done {
+  color: var(--amber);
+  border-color: rgba(200, 146, 58, 0.4);
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
 .power-btn.on {
   border-color: var(--amber);
   color: var(--amber);
@@ -106,6 +139,57 @@ h1 {
   padding: 1px 5px;
   border-radius: 4px;
   color: var(--amber);
+}
+
+/* ── Device status ── */
+.device-status {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.5rem;
+  min-height: 1.5rem;
+}
+
+.device-pill {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.7rem 0.35rem 0.5rem;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.device-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--border);
+}
+
+.device-pill.online  { color: var(--text); }
+.device-pill.online  .device-dot { background: #6dbf7a; box-shadow: 0 0 5px rgba(109,191,122,0.5); }
+.device-pill.offline .device-dot { background: #b05252; }
+
+.device-pill.checking .device-dot {
+  background: var(--muted);
+  animation: dot-pulse 1s ease-in-out infinite;
+}
+
+@keyframes dot-pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.3; }
+}
+
+.device-ip {
+  font-family: 'DM Mono', 'Courier New', monospace;
+  font-size: 0.65rem;
+  opacity: 0.5;
+  margin-left: 0.1rem;
 }
 
 /* ── Preset grid ── */

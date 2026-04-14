@@ -1,3 +1,5 @@
+import threading
+
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -20,7 +22,18 @@ class PresetData(BaseModel):
 
 @app.get("/api/status")
 def status():
-    return {"devices": len(bulbs.devices)}
+    return {"devices": len(bulbs.devices), "scanning": bulbs.scanning}
+
+
+@app.get("/api/devices")
+def device_statuses():
+    return bulbs.device_statuses()
+
+
+@app.post("/api/reconnect")
+def reconnect():
+    threading.Thread(target=bulbs.reconnect, daemon=True).start()
+    return {"ok": True}
 
 
 @app.post("/api/on")

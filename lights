@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+API="http://localhost:8080"
+
+case "${1:-}" in
+  on)  curl -sf -X POST "$API/api/on" > /dev/null && echo "on" ;;
+  off) curl -sf -X POST "$API/api/off" > /dev/null && echo "off" ;;
+  ls)  curl -sf "$API/api/presets" | python3 -m json.tool ;;
+  "")
+    names=$(curl -sf "$API/api/presets" | python3 -c "
+import json,sys
+for p in json.load(sys.stdin):
+    print(p['name'])
+")
+    if [ -z "$names" ]; then
+      echo "no presets" >&2; exit 1
+    fi
+    echo "$names" | fzf --prompt="preset> " | while read -r name; do
+      curl -sf -X POST "$API/api/presets/$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$name")/apply" > /dev/null
+      echo "$name"
+    done
+    ;;
+  *)
+    curl -sf -X POST "$API/api/presets/$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$1")/apply" > /dev/null && echo "$1"
+    ;;
+esac

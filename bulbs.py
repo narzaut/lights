@@ -24,11 +24,14 @@ class BulbController:
 
         devices = []
         for d in data:
+            ip = d.get("ip")
+            if not ip:
+                continue
             try:
                 version = float(str(d.get("ver", d.get("version", "3.3"))))
                 bulb = tinytuya.BulbDevice(
                     dev_id=d["id"],
-                    address=d.get("ip", "Auto"),
+                    address=ip,
                     local_key=d["key"],
                     version=version,
                 )

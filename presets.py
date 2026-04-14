@@ -8,8 +8,10 @@ class PresetStore:
     def _load(self) -> dict:
         if not PRESETS_FILE.exists():
             return {}
-        with open(PRESETS_FILE) as f:
-            return json.load(f)
+        text = PRESETS_FILE.read_text().strip()
+        if not text:
+            return {}
+        return json.loads(text)
 
     def _write(self, data: dict):
         with open(PRESETS_FILE, "w") as f:

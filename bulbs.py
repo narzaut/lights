@@ -1,6 +1,9 @@
 import concurrent.futures
 import json
+import os
 import socket
+import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -47,8 +50,8 @@ class BulbController:
                     "ip":   d.get("ip", "Auto"),
                     "id":   d["id"],
                 })
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"Skipping device {d.get('id', '?')}: {e}", file=sys.stderr)
 
         self.devices = devices
         self._meta = meta
@@ -70,10 +73,9 @@ class BulbController:
 
     def _local_prefix(self) -> str:
         try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("8.8.8.8", 80))
-            ip = s.getsockname()[0]
-            s.close()
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("8.8.8.8", 80))
+                ip = s.getsockname()[0]
             return ".".join(ip.split(".")[:3])
         except Exception:
             return "192.168.1"
@@ -114,13 +116,14 @@ class BulbController:
         with open(DEVICES_FILE) as f:
             data = json.load(f)
 
-        known_ids = {d["id"] for d in data}
         updated: dict[str, str] = {}  # device_id -> confirmed new ip
+        updated_lock = threading.Lock()
 
         # 0. Quick-probe current IPs — skip heavy scan for reachable devices
         def quick_probe(d):
             if self._probe_ip(d.get("ip", ""), d):
-                updated[d["id"]] = d["ip"]
+                with updated_lock:
+                    updated[d["id"]] = d["ip"]
 
         threads = [threading.Thread(target=quick_probe, args=(d,)) for d in data if d.get("ip")]
         for t in threads:
@@ -145,12 +148,14 @@ class BulbController:
             )
             for dev_id, info in found.items():
                 if dev_id in scan_ids and info.get("ip"):
-                    updated[dev_id] = info["ip"]
+                    with updated_lock:
+                        updated[dev_id] = info["ip"]
         except Exception:
             pass
 
         # 2. TCP fallback: port-scan subnet then probe with credentials
-        missing = {d["id"]: d for d in needs_scan if d["id"] not in updated}
+        with updated_lock:
+            missing = {d["id"]: d for d in needs_scan if d["id"] not in updated}
         if missing:
             prefix = self._local_prefix()
             candidates = self._scan_port_6668(prefix)
@@ -165,10 +170,11 @@ class BulbController:
                 for result in ex.map(probe, jobs):
                     if result:
                         dev_id, ip = result
-                        if dev_id not in updated:
-                            updated[dev_id] = ip
+                        with updated_lock:
+                            if dev_id not in updated:
+                                updated[dev_id] = ip
 
-        # Write back only if something actually changed
+        # Write back only if something actually changed — atomic replace to avoid corruption
         changed = False
         for d in data:
             new_ip = updated.get(d["id"])
@@ -177,11 +183,13 @@ class BulbController:
                 changed = True
 
         if changed:
-            with open(DEVICES_FILE, "w") as f:
-                json.dump(data, f, indent=2)
+            with tempfile.NamedTemporaryFile(
+                "w", dir=DEVICES_FILE.parent, delete=False, suffix=".tmp"
+            ) as tmp:
+                json.dump(data, tmp, indent=2)
+            os.replace(tmp.name, DEVICES_FILE)
 
     def reconnect(self):
-        self.scanning = True
         try:
             self._rediscover()
             self._reload()
@@ -212,6 +220,9 @@ class BulbController:
         ]
 
     # ── Control ────────────────────────────────────────────────────────────────
+
+    def set_brightness(self, pct: int):
+        self._run_on_all(lambda d: d.set_brightness_percentage(pct))
 
     def turn_on(self):
         self._run_on_all(lambda d: d.turn_on())

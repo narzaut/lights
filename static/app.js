@@ -2,6 +2,7 @@ let editingName = null;
 let currentMode = "color";
 let isOn = false;
 let activePresetName = null;
+let brightnessTimer = null;
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
@@ -86,6 +87,13 @@ async function applyPreset(name) {
   activePresetName = name;
   isOn = true;
   updatePowerBtn();
+  const presets = await api("GET", "/api/presets");
+  const p = presets.find(x => x.name === name);
+  if (p) {
+    const slider = document.getElementById("brightnessSlider");
+    slider.value = p.brightness;
+    document.getElementById("brightnessVal").textContent = p.brightness + "%";
+  }
   document.querySelectorAll(".preset-card").forEach(c => {
     c.classList.toggle("active", c.dataset.name === name);
   });
@@ -104,23 +112,31 @@ async function reconnect() {
 
   await api("POST", "/api/reconnect");
 
-  // Poll until background scan finishes (scanning flag clears)
-  const deadline = Date.now() + 60000;
-  while (Date.now() < deadline) {
-    await new Promise(r => setTimeout(r, 1500));
-    const { scanning, devices } = await api("GET", "/api/status");
-    if (!scanning) {
-      document.getElementById("noDevices").style.display = devices === 0 ? "block" : "none";
-      break;
+  try {
+    // Poll until background scan finishes (scanning flag clears)
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 1500));
+      const { scanning, devices } = await api("GET", "/api/status");
+      if (!scanning) {
+        document.getElementById("noDevices").style.display = devices === 0 ? "block" : "none";
+        break;
+      }
     }
+  } finally {
+    document.getElementById("scanBanner").style.display = "none";
+    btn.classList.remove("spinning");
+    btn.classList.add("done");
+    setTimeout(() => btn.classList.remove("done"), 1500);
   }
 
-  document.getElementById("scanBanner").style.display = "none";
-  btn.classList.remove("spinning");
-  btn.classList.add("done");
-  setTimeout(() => btn.classList.remove("done"), 1500);
-
   await checkDevices();
+}
+
+function onBrightnessSlide(val) {
+  document.getElementById("brightnessVal").textContent = val + "%";
+  clearTimeout(brightnessTimer);
+  brightnessTimer = setTimeout(() => api("POST", "/api/brightness", { brightness: parseInt(val) }), 200);
 }
 
 async function togglePower() {

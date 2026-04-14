@@ -32,7 +32,18 @@ def device_statuses():
 
 @app.post("/api/reconnect")
 def reconnect():
+    if bulbs.scanning:
+        return {"ok": False, "reason": "already scanning"}
+    bulbs.scanning = True  # set synchronously so first poll sees it
     threading.Thread(target=bulbs.reconnect, daemon=True).start()
+    return {"ok": True}
+
+
+@app.post("/api/brightness")
+def set_brightness(data: dict):
+    pct = int(data.get("brightness", 100))
+    pct = max(1, min(100, pct))
+    bulbs.set_brightness(pct)
     return {"ok": True}
 
 

@@ -1,0 +1,10 @@
+services:
+  lights:
+    build: .
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./devices.json:/app/devices.json:ro
+      - ./presets.json:/app/presets.json
+    environment:
+      - PYTHONUNBUFFERED=1

@@ -1,0 +1,19 @@
+venv/
+__pycache__/
+*.pyc
+
+# credentials & device data — never commit these
+devices.json
+tinytuya.json
+tuya-raw.json
+snapshot.json
+
+# user data
+presets.json
+
+# setup/debug scripts
+check.py
+find_ips.py
+patch_devices.py
+scan.py
+wizard-output.txt

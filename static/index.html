@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Lights</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Lights</h1>
+      <button class="power-btn" id="powerBtn" onclick="togglePower()" aria-label="Toggle power">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M12 3v9"/>
+          <path d="M5.64 5.64A8 8 0 1 0 18.36 5.64"/>
+        </svg>
+      </button>
+    </header>
+
+    <div id="noDevices" class="banner" style="display:none">
+      No bulbs found &mdash; run <code>python -m tinytuya wizard</code> and check <code>devices.json</code>
+    </div>
+
+    <div class="presets" id="presets"></div>
+
+    <button class="add-btn" onclick="openModal(null)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" width="14" height="14">
+        <path d="M12 5v14M5 12h14"/>
+      </svg>
+      New preset
+    </button>
+  </div>
+
+  <div class="overlay" id="overlay" onclick="onOverlayClick(event)">
+    <div class="modal">
+      <div class="drag-handle"></div>
+
+      <h2 id="modalTitle">New Preset</h2>
+
+      <div class="field">
+        <label>Name</label>
+        <input type="text" id="presetName" placeholder="Cinema" autocomplete="off" spellcheck="false">
+      </div>
+
+      <div class="field">
+        <label>Mode</label>
+        <div class="mode-toggle">
+          <button id="btnModeColor" class="mode-btn active" onclick="setMode('color')">Color</button>
+          <button id="btnModeWhite" class="mode-btn" onclick="setMode('white')">White</button>
+        </div>
+      </div>
+
+      <div id="colorSection" class="field">
+        <label>Color</label>
+        <input type="color" id="colorPicker" value="#ff6600">
+      </div>
+
+      <div id="whiteSection" class="field" style="display:none">
+        <label>Temperature</label>
+        <input type="range" id="colorTemp" class="temp-slider" min="0" max="100" value="50">
+        <div class="range-labels"><span>Warm</span><span>Cool</span></div>
+      </div>
+
+      <div class="field">
+        <label>Brightness &mdash; <span id="brightnessLabel">100</span>%</label>
+        <input type="range" id="brightness" min="1" max="100" value="100"
+               oninput="document.getElementById('brightnessLabel').textContent = this.value">
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn-delete" id="btnDelete" onclick="deletePreset()" style="display:none">Delete</button>
+        <div class="modal-actions">
+          <button class="btn-cancel" onclick="closeModal()">Cancel</button>
+          <button class="btn-save" onclick="savePreset()">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

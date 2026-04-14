@@ -13,6 +13,12 @@
   <div class="app">
     <header>
       <h1>Lights</h1>
+      <button class="reconnect-btn" id="reconnectBtn" onclick="reconnect()" aria-label="Reconnect bulbs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+          <path d="M3 3v5h5"/>
+        </svg>
+      </button>
       <button class="power-btn" id="powerBtn" onclick="togglePower()" aria-label="Toggle power">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <path d="M12 3v9"/>
@@ -23,6 +29,21 @@
 
     <div id="noDevices" class="banner" style="display:none">
       No bulbs found &mdash; run <code>python -m tinytuya wizard</code> and check <code>devices.json</code>
+    </div>
+
+    <div id="scanBanner" class="banner" style="display:none">
+      Scanning network for bulbs&hellip;
+    </div>
+
+    <div class="device-status" id="deviceStatus"></div>
+
+    <div class="brightness-row">
+      <svg class="brightness-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+      </svg>
+      <input type="range" id="brightnessSlider" min="1" max="100" value="100" oninput="onBrightnessSlide(this.value)">
+      <span class="brightness-val" id="brightnessVal">100%</span>
     </div>
 
     <div class="presets" id="presets"></div>

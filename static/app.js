@@ -2,13 +2,40 @@ let editingName = null;
 let currentMode = "color";
 let isOn = false;
 let activePresetName = null;
+let brightnessTimer = null;
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
 async function boot() {
   const { devices } = await api("GET", "/api/status");
   if (devices === 0) document.getElementById("noDevices").style.display = "block";
-  await loadPresets();
+  await Promise.all([loadPresets(), checkDevices()]);
+}
+
+// ── Device status ─────────────────────────────────────────────────────────────
+
+function renderDeviceStatus(pills) {
+  document.getElementById("deviceStatus").innerHTML = pills.map(p => `
+    <div class="device-pill ${p.cls}">
+      <span class="device-dot"></span>
+      <span>${esc(p.name)}</span>
+      ${p.ip && p.ip !== "Auto" ? `<span class="device-ip">${esc(p.ip)}</span>` : ""}
+    </div>`).join("");
+}
+
+async function checkDevices() {
+  const { devices } = await api("GET", "/api/status");
+  if (devices === 0) return;
+
+  // Show "checking" placeholders until we get real data
+  // We don't know names yet, so show generic pills
+  // (They'll be replaced immediately when the real response arrives)
+  const statuses = await api("GET", "/api/devices");
+  renderDeviceStatus(statuses.map(s => ({
+    name: s.name,
+    ip:   s.ip,
+    cls:  s.online ? "online" : "offline",
+  })));
 }
 
 // ── Presets ───────────────────────────────────────────────────────────────────
@@ -60,9 +87,56 @@ async function applyPreset(name) {
   activePresetName = name;
   isOn = true;
   updatePowerBtn();
+  const presets = await api("GET", "/api/presets");
+  const p = presets.find(x => x.name === name);
+  if (p) {
+    const slider = document.getElementById("brightnessSlider");
+    slider.value = p.brightness;
+    document.getElementById("brightnessVal").textContent = p.brightness + "%";
+  }
   document.querySelectorAll(".preset-card").forEach(c => {
     c.classList.toggle("active", c.dataset.name === name);
   });
+}
+
+async function reconnect() {
+  const btn = document.getElementById("reconnectBtn");
+  if (btn.classList.contains("spinning")) return;
+  btn.classList.add("spinning");
+  btn.classList.remove("done");
+
+  document.querySelectorAll(".device-pill").forEach(el => {
+    el.className = "device-pill checking";
+  });
+  document.getElementById("scanBanner").style.display = "block";
+
+  await api("POST", "/api/reconnect");
+
+  try {
+    // Poll until background scan finishes (scanning flag clears)
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 1500));
+      const { scanning, devices } = await api("GET", "/api/status");
+      if (!scanning) {
+        document.getElementById("noDevices").style.display = devices === 0 ? "block" : "none";
+        break;
+      }
+    }
+  } finally {
+    document.getElementById("scanBanner").style.display = "none";
+    btn.classList.remove("spinning");
+    btn.classList.add("done");
+    setTimeout(() => btn.classList.remove("done"), 1500);
+  }
+
+  await checkDevices();
+}
+
+function onBrightnessSlide(val) {
+  document.getElementById("brightnessVal").textContent = val + "%";
+  clearTimeout(brightnessTimer);
+  brightnessTimer = setTimeout(() => api("POST", "/api/brightness", { brightness: parseInt(val) }), 200);
 }
 
 async function togglePower() {

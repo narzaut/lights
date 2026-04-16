@@ -3,13 +3,13 @@ import json
 import os
 import socket
 import sys
-import tempfile
 import threading
 from pathlib import Path
 
 import tinytuya
 
 DEVICES_FILE = Path(__file__).parent / "devices.json"
+TUYA_CONF = Path(__file__).parent / "tinytuya.json"
 
 
 def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -186,14 +186,49 @@ class BulbController:
                 changed = True
 
         if changed:
-            with tempfile.NamedTemporaryFile(
-                "w", dir=DEVICES_FILE.parent, delete=False, suffix=".tmp"
-            ) as tmp:
-                json.dump(data, tmp, indent=2)
-            os.replace(tmp.name, DEVICES_FILE)
+            with open(DEVICES_FILE, "w") as f:
+                json.dump(data, f, indent=4)
+
+    def cloud_sync(self):
+        """Fetch fresh local keys from Tuya Cloud and update devices.json."""
+        if not TUYA_CONF.exists() or not DEVICES_FILE.exists():
+            return
+
+        with open(TUYA_CONF) as f:
+            conf = json.load(f)
+
+        cloud = tinytuya.Cloud(
+            apiRegion=conf["apiRegion"],
+            apiKey=conf["apiKey"],
+            apiSecret=conf["apiSecret"],
+        )
+        cloud_devices = cloud.getdevices()
+        if not isinstance(cloud_devices, list):
+            print(f"Cloud sync failed: {cloud_devices}", file=sys.stderr)
+            return
+
+        cloud_by_id = {d["id"]: d for d in cloud_devices}
+
+        with open(DEVICES_FILE) as f:
+            data = json.load(f)
+
+        changed = False
+        for d in data:
+            cloud_dev = cloud_by_id.get(d["id"])
+            if not cloud_dev:
+                continue
+            new_key = cloud_dev.get("key")
+            if new_key and new_key != d.get("key"):
+                d["key"] = new_key
+                changed = True
+
+        if changed:
+            with open(DEVICES_FILE, "w") as f:
+                json.dump(data, f, indent=4)
 
     def reconnect(self):
         try:
+            self.cloud_sync()
             self._rediscover()
             self._reload()
         finally:

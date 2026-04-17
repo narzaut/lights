@@ -326,10 +326,17 @@ class BulbController:
         for t in threads:
             t.join(timeout=6)
 
-        return [
-            {**self._meta[i], "online": results[i]}
-            for i in range(len(self.devices))
-        ]
+        statuses = []
+        device_idx = 0
+        for meta in self._meta:
+            if meta.get("ip") == "":
+                # IP-less device — always offline
+                statuses.append({**meta, "online": False})
+            else:
+                # Device with IP — use the check result
+                statuses.append({**meta, "online": results[device_idx]})
+                device_idx += 1
+        return statuses
 
     # ── Control ────────────────────────────────────────────────────────────────
 

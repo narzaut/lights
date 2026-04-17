@@ -198,11 +198,7 @@ class BulbController:
                 d["ip"] = new_ip
                 changed = True
             new_ver = info.get("version", "")
-            if new_ver and not d.get("ver") and not d.get("version"):
-                d["version"] = new_ver
-                changed = True
-            # Also update version if it was empty and we now have one
-            if new_ver and d.get("version") == "":
+            if new_ver and not d.get("ver"):
                 d["version"] = new_ver
                 changed = True
 
@@ -229,9 +225,13 @@ class BulbController:
                     values = json.loads(values_str) if values_str not in ("{}", "") else {}
                 except json.JSONDecodeError:
                     values = {}
+                code = fn.get("code")
+                dtype = fn.get("type")
+                if code is None or dtype is None:
+                    continue
                 mapping[str(dp_id)] = {
-                    "code": fn["code"],
-                    "type": fn["type"],
+                    "code": code,
+                    "type": dtype,
                     "values": values,
                 }
             return mapping if mapping else None
@@ -325,7 +325,8 @@ class BulbController:
             self._rediscover()
             self._reload()
             self.scan_step = None
-        except Exception:
+        except Exception as e:
+            print(f"Reconnect failed at step '{self.scan_step}': {e}", file=sys.stderr)
             self.scan_step = "Failed: " + (self.scan_step or "unknown step")
         finally:
             self.scanning = False

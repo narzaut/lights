@@ -126,14 +126,15 @@ class BulbController:
         with open(DEVICES_FILE) as f:
             data = json.load(f)
 
-        updated: dict[str, str] = {}  # device_id -> confirmed new ip
+        updated: dict[str, dict] = {}  # device_id -> {"ip": str, "version": str}
         updated_lock = threading.Lock()
 
         # 0. Quick-probe current IPs — skip heavy scan for reachable devices
+        self.scan_step = "Probing known IPs"
         def quick_probe(d):
             if self._probe_ip(d.get("ip", ""), d):
                 with updated_lock:
-                    updated[d["id"]] = d["ip"]
+                    updated[d["id"]] = {"ip": d["ip"], "version": d.get("ver", d.get("version", ""))}
 
         threads = [threading.Thread(target=quick_probe, args=(d,)) for d in data if d.get("ip")]
         for t in threads:
@@ -147,6 +148,7 @@ class BulbController:
             return  # all devices reachable, nothing to do
 
         # 1. UDP broadcast scan — tinytuya listens for device heartbeats
+        self.scan_step = "Scanning network (UDP)"
         scan_ids = {d["id"] for d in needs_scan}
         try:
             found = tinytuya.deviceScan(
@@ -159,7 +161,7 @@ class BulbController:
             for dev_id, info in found.items():
                 if dev_id in scan_ids and info.get("ip"):
                     with updated_lock:
-                        updated[dev_id] = info["ip"]
+                        updated[dev_id] = {"ip": info["ip"], "version": info.get("version", "")}
         except Exception:
             pass
 
@@ -167,6 +169,7 @@ class BulbController:
         with updated_lock:
             missing = {d["id"]: d for d in needs_scan if d["id"] not in updated}
         if missing:
+            self.scan_step = "Scanning network (TCP)"
             prefix = self._local_prefix()
             candidates = self._scan_port_6668(prefix)
 
@@ -182,14 +185,25 @@ class BulbController:
                         dev_id, ip = result
                         with updated_lock:
                             if dev_id not in updated:
-                                updated[dev_id] = ip
+                                updated[dev_id] = {"ip": ip, "version": ""}
 
         # Write back only if something actually changed — atomic replace to avoid corruption
         changed = False
         for d in data:
-            new_ip = updated.get(d["id"])
+            info = updated.get(d["id"])
+            if not info:
+                continue
+            new_ip = info["ip"]
             if new_ip and new_ip != d.get("ip"):
                 d["ip"] = new_ip
+                changed = True
+            new_ver = info.get("version", "")
+            if new_ver and not d.get("ver") and not d.get("version"):
+                d["version"] = new_ver
+                changed = True
+            # Also update version if it was empty and we now have one
+            if new_ver and d.get("version") == "":
+                d["version"] = new_ver
                 changed = True
 
         if changed:

@@ -141,6 +141,10 @@ h1 {
   color: var(--amber);
 }
 
+.scan-failed {
+  color: #e05252;
+}
+
 /* ── Device status ── */
 .device-status {
   display: flex;

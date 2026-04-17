@@ -38,6 +38,12 @@ class BulbController:
         for d in data:
             ip = d.get("ip")
             if not ip:
+                # No IP — can't create a BulbDevice, but show it as offline in meta
+                meta.append({
+                    "name": d.get("name", d["id"]),
+                    "ip":   "",
+                    "id":   d["id"],
+                })
                 continue
             try:
                 version = float(str(d.get("ver", d.get("version", "3.3"))))

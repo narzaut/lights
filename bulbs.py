@@ -22,6 +22,7 @@ class BulbController:
         self.devices: list = []
         self._meta: list[dict] = []
         self.scanning: bool = False
+        self.scan_step: str | None = None
         self._reload()
 
     def _reload(self):
@@ -37,9 +38,16 @@ class BulbController:
         for d in data:
             ip = d.get("ip")
             if not ip:
+                # No IP — can't create a BulbDevice, but show it as offline in meta
+                meta.append({
+                    "name": d.get("name", d["id"]),
+                    "ip":   "",
+                    "id":   d["id"],
+                })
                 continue
             try:
-                version = float(str(d.get("ver", d.get("version", "3.3"))))
+                ver_str = d.get("ver") or d.get("version") or "3.3"
+                version = float(str(ver_str))
                 bulb = tinytuya.BulbDevice(
                     dev_id=d["id"],
                     address=ip,
@@ -119,14 +127,15 @@ class BulbController:
         with open(DEVICES_FILE) as f:
             data = json.load(f)
 
-        updated: dict[str, str] = {}  # device_id -> confirmed new ip
+        updated: dict[str, dict] = {}  # device_id -> {"ip": str, "version": str}
         updated_lock = threading.Lock()
 
         # 0. Quick-probe current IPs — skip heavy scan for reachable devices
+        self.scan_step = "Probing known IPs"
         def quick_probe(d):
             if self._probe_ip(d.get("ip", ""), d):
                 with updated_lock:
-                    updated[d["id"]] = d["ip"]
+                    updated[d["id"]] = {"ip": d["ip"], "version": d.get("ver", d.get("version", ""))}
 
         threads = [threading.Thread(target=quick_probe, args=(d,)) for d in data if d.get("ip")]
         for t in threads:
@@ -140,6 +149,7 @@ class BulbController:
             return  # all devices reachable, nothing to do
 
         # 1. UDP broadcast scan — tinytuya listens for device heartbeats
+        self.scan_step = "Scanning network (UDP)"
         scan_ids = {d["id"] for d in needs_scan}
         try:
             found = tinytuya.deviceScan(
@@ -152,7 +162,7 @@ class BulbController:
             for dev_id, info in found.items():
                 if dev_id in scan_ids and info.get("ip"):
                     with updated_lock:
-                        updated[dev_id] = info["ip"]
+                        updated[dev_id] = {"ip": info["ip"], "version": info.get("version", "")}
         except Exception:
             pass
 
@@ -160,6 +170,7 @@ class BulbController:
         with updated_lock:
             missing = {d["id"]: d for d in needs_scan if d["id"] not in updated}
         if missing:
+            self.scan_step = "Scanning network (TCP)"
             prefix = self._local_prefix()
             candidates = self._scan_port_6668(prefix)
 
@@ -175,24 +186,65 @@ class BulbController:
                         dev_id, ip = result
                         with updated_lock:
                             if dev_id not in updated:
-                                updated[dev_id] = ip
+                                updated[dev_id] = {"ip": ip, "version": ""}
 
         # Write back only if something actually changed — atomic replace to avoid corruption
         changed = False
         for d in data:
-            new_ip = updated.get(d["id"])
+            info = updated.get(d["id"])
+            if not info:
+                continue
+            new_ip = info["ip"]
             if new_ip and new_ip != d.get("ip"):
                 d["ip"] = new_ip
+                changed = True
+            new_ver = info.get("version", "")
+            if new_ver and not d.get("ver"):
+                d["version"] = new_ver
                 changed = True
 
         if changed:
             with open(DEVICES_FILE, "w") as f:
                 json.dump(data, f, indent=4)
 
-    def cloud_sync(self):
-        """Fetch fresh local keys from Tuya Cloud and update devices.json."""
+    def _build_mapping(self, cloud: tinytuya.Cloud, device_id: str) -> dict | None:
+        """Fetch DP mapping from Tuya Cloud for a device. Returns None on failure."""
+        try:
+            result = cloud.getdps(device_id)
+            if not isinstance(result, dict) or "result" not in result:
+                return None
+            functions = result["result"].get("functions")
+            if not isinstance(functions, list):
+                return None
+            mapping = {}
+            for fn in functions:
+                dp_id = fn.get("dp_id")
+                if dp_id is None:
+                    continue
+                values_str = fn.get("values", "{}")
+                try:
+                    values = json.loads(values_str) if values_str not in ("{}", "") else {}
+                except json.JSONDecodeError:
+                    values = {}
+                code = fn.get("code")
+                dtype = fn.get("type")
+                if code is None or dtype is None:
+                    continue
+                mapping[str(dp_id)] = {
+                    "code": code,
+                    "type": dtype,
+                    "values": values,
+                }
+            return mapping if mapping else None
+        except Exception as e:
+            print(f"Failed to fetch mapping for {device_id}: {e}", file=sys.stderr)
+            return None
+
+    def cloud_pull(self) -> int:
+        """Pull dj devices from Tuya Cloud. Update keys for existing devices,
+        add new devices with mapping. Returns count of new devices added."""
         if not TUYA_CONF.exists() or not DEVICES_FILE.exists():
-            return
+            return 0
 
         with open(TUYA_CONF) as f:
             conf = json.load(f)
@@ -204,15 +256,21 @@ class BulbController:
         )
         cloud_devices = cloud.getdevices()
         if not isinstance(cloud_devices, list):
-            print(f"Cloud sync failed: {cloud_devices}", file=sys.stderr)
-            return
+            print(f"Cloud pull failed: {cloud_devices}", file=sys.stderr)
+            return 0
 
-        cloud_by_id = {d["id"]: d for d in cloud_devices}
+        # Only interested in wifi light bulbs
+        dj_devices = [d for d in cloud_devices if d.get("category") == "dj"]
+        cloud_by_id = {d["id"]: d for d in dj_devices}
 
         with open(DEVICES_FILE) as f:
             data = json.load(f)
 
+        local_ids = {d["id"] for d in data}
         changed = False
+        new_count = 0
+
+        # Update keys for existing devices
         for d in data:
             cloud_dev = cloud_by_id.get(d["id"])
             if not cloud_dev:
@@ -222,15 +280,55 @@ class BulbController:
                 d["key"] = new_key
                 changed = True
 
+        # Add new dj devices not yet in devices.json
+        for cloud_dev in dj_devices:
+            dev_id = cloud_dev["id"]
+            if dev_id in local_ids:
+                continue
+            mapping = self._build_mapping(cloud, dev_id)
+            if not mapping:
+                print(f"Skipping new device {dev_id}: no mapping", file=sys.stderr)
+                continue
+            entry = {
+                "name": cloud_dev.get("name", dev_id),
+                "id": dev_id,
+                "key": cloud_dev.get("key", ""),
+                "category": cloud_dev.get("category", "dj"),
+                "product_name": cloud_dev.get("product_name", ""),
+                "product_id": cloud_dev.get("product_id", ""),
+                "model": cloud_dev.get("model", ""),
+                "sub": cloud_dev.get("sub", False),
+                "icon": cloud_dev.get("icon", ""),
+                "mapping": mapping,
+                "ip": "",
+                "version": "",
+            }
+            data.append(entry)
+            local_ids.add(dev_id)
+            changed = True
+            new_count += 1
+            print(f"Added new device: {entry['name']} ({dev_id})", file=sys.stderr)
+
         if changed:
             with open(DEVICES_FILE, "w") as f:
                 json.dump(data, f, indent=4)
 
+        return new_count
+
     def reconnect(self):
         try:
-            self.cloud_sync()
+            self.scan_step = "Pulling devices from cloud"
+            new_count = self.cloud_pull()
+            if new_count:
+                self._reload()  # load new devices into _meta so they appear offline
+
+            self.scan_step = "Probing known IPs"
             self._rediscover()
             self._reload()
+            self.scan_step = None
+        except Exception as e:
+            print(f"Reconnect failed at step '{self.scan_step}': {e}", file=sys.stderr)
+            self.scan_step = "Failed: " + (self.scan_step or "unknown step")
         finally:
             self.scanning = False
 
@@ -252,10 +350,17 @@ class BulbController:
         for t in threads:
             t.join(timeout=6)
 
-        return [
-            {**self._meta[i], "online": results[i]}
-            for i in range(len(self.devices))
-        ]
+        statuses = []
+        device_idx = 0
+        for meta in self._meta:
+            if meta.get("ip") == "":
+                # IP-less device — always offline
+                statuses.append({**meta, "online": False})
+            else:
+                # Device with IP — use the check result
+                statuses.append({**meta, "online": results[device_idx]})
+                device_idx += 1
+        return statuses
 
     # ── Control ────────────────────────────────────────────────────────────────
 

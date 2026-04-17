@@ -108,6 +108,9 @@ async function reconnect() {
   document.querySelectorAll(".device-pill").forEach(el => {
     el.className = "device-pill checking";
   });
+  const stepEl = document.getElementById("scanStepText");
+  stepEl.textContent = "Starting scan\u2026";
+  stepEl.classList.remove("scan-failed");
   document.getElementById("scanBanner").style.display = "block";
 
   await api("POST", "/api/reconnect");
@@ -117,7 +120,11 @@ async function reconnect() {
     const deadline = Date.now() + 60000;
     while (Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 1500));
-      const { scanning, devices } = await api("GET", "/api/status");
+      const { scanning, devices, scan_step } = await api("GET", "/api/status");
+      if (scan_step) {
+        stepEl.textContent = scan_step;
+        if (scan_step.startsWith("Failed:")) stepEl.classList.add("scan-failed");
+      }
       if (!scanning) {
         document.getElementById("noDevices").style.display = devices === 0 ? "block" : "none";
         break;
@@ -125,6 +132,8 @@ async function reconnect() {
     }
   } finally {
     document.getElementById("scanBanner").style.display = "none";
+    stepEl.textContent = "Scanning network for bulbs\u2026";
+    stepEl.classList.remove("scan-failed");
     btn.classList.remove("spinning");
     btn.classList.add("done");
     setTimeout(() => btn.classList.remove("done"), 1500);

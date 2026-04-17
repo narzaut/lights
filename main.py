@@ -22,7 +22,7 @@ class PresetData(BaseModel):
 
 @app.get("/api/status")
 def status():
-    return {"devices": len(bulbs.devices), "scanning": bulbs.scanning}
+    return {"devices": len(bulbs.devices), "scanning": bulbs.scanning, "scan_step": bulbs.scan_step}
 
 
 @app.get("/api/devices")

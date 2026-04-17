@@ -316,9 +316,17 @@ class BulbController:
 
     def reconnect(self):
         try:
-            self.cloud_sync()
+            self.scan_step = "Pulling devices from cloud"
+            new_count = self.cloud_pull()
+            if new_count:
+                self._reload()  # load new devices into _meta so they appear offline
+
+            self.scan_step = "Probing known IPs"
             self._rediscover()
             self._reload()
+            self.scan_step = None
+        except Exception:
+            self.scan_step = "Failed: " + (self.scan_step or "unknown step")
         finally:
             self.scanning = False
 

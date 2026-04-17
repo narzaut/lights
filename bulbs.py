@@ -22,6 +22,7 @@ class BulbController:
         self.devices: list = []
         self._meta: list[dict] = []
         self.scanning: bool = False
+        self.scan_step: str | None = None
         self._reload()
 
     def _reload(self):

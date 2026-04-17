@@ -46,7 +46,8 @@ class BulbController:
                 })
                 continue
             try:
-                version = float(str(d.get("ver", d.get("version", "3.3"))))
+                ver_str = d.get("ver") or d.get("version") or "3.3"
+                version = float(str(ver_str))
                 bulb = tinytuya.BulbDevice(
                     dev_id=d["id"],
                     address=ip,

@@ -1,4 +1,5 @@
 import concurrent.futures
+import ipaddress
 import json
 import os
 import socket
@@ -96,20 +97,30 @@ class BulbController:
         with concurrent.futures.ThreadPoolExecutor(max_workers=100) as ex:
             return [r for r in ex.map(check, ips) if r]
 
-    def _probe_ip(self, ip: str, dev_data: dict) -> bool:
+    def _probe_ip(self, ip: str, dev_data: dict) -> float | None:
+        versions = []
         try:
-            version = float(str(dev_data.get("ver", dev_data.get("version", "3.3"))))
-            test = tinytuya.BulbDevice(
-                dev_id=dev_data["id"],
-                address=ip,
-                local_key=dev_data["key"],
-                version=version,
-            )
-            test.set_socketTimeout(3)
-            result = test.status()
-            return isinstance(result, dict) and "Error" not in result
-        except Exception:
-            return False
+            versions.append(float(str(dev_data.get("ver") or dev_data.get("version"))))
+        except (TypeError, ValueError):
+            pass
+        versions.extend(v for v in (3.5, 3.4, 3.3, 3.1) if v not in versions)
+
+        for version in versions:
+            try:
+                test = tinytuya.BulbDevice(
+                    dev_id=dev_data["id"],
+                    address=ip,
+                    local_key=dev_data["key"],
+                    version=version,
+                )
+                test.set_socketTimeout(3)
+                test.set_socketRetryLimit(1)
+                result = test.status()
+                if isinstance(result, dict) and "Error" not in result:
+                    return version
+            except Exception:
+                pass
+        return None
 
     def _rediscover(self):
         """Scan the network for devices and update IPs in devices.json if changed."""
@@ -119,70 +130,99 @@ class BulbController:
         with open(DEVICES_FILE) as f:
             data = json.load(f)
 
-        updated: dict[str, str] = {}  # device_id -> confirmed new ip
+        updated: dict[str, tuple[str, float]] = {}  # device_id -> working ip/version
         updated_lock = threading.Lock()
 
         # 0. Quick-probe current IPs — skip heavy scan for reachable devices
         def quick_probe(d):
-            if self._probe_ip(d.get("ip", ""), d):
+            version = self._probe_ip(d.get("ip", ""), d)
+            if version is not None:
                 with updated_lock:
-                    updated[d["id"]] = d["ip"]
+                    updated[d["id"]] = (d["ip"], version)
 
         threads = [threading.Thread(target=quick_probe, args=(d,)) for d in data if d.get("ip")]
         for t in threads:
             t.start()
         for t in threads:
-            t.join(timeout=5)
+            t.join()
 
         already_found = set(updated)
         needs_scan = [d for d in data if d["id"] not in already_found]
-        if not needs_scan:
-            return  # all devices reachable, nothing to do
 
         # 1. UDP broadcast scan — tinytuya listens for device heartbeats
         scan_ids = {d["id"] for d in needs_scan}
-        try:
-            found = tinytuya.deviceScan(
-                verbose=False,
-                maxretry=3,
-                color=False,
-                poll=False,
-                byID=True,
-            )
-            for dev_id, info in found.items():
-                if dev_id in scan_ids and info.get("ip"):
-                    with updated_lock:
-                        updated[dev_id] = info["ip"]
-        except Exception:
-            pass
+        if scan_ids:
+            try:
+                found = tinytuya.deviceScan(
+                    verbose=False,
+                    maxretry=3,
+                    color=False,
+                    poll=False,
+                    byID=True,
+                )
+                for dev_id, info in found.items():
+                    if dev_id in scan_ids and info.get("ip"):
+                        dev = next(d for d in needs_scan if d["id"] == dev_id)
+                        version = self._probe_ip(info["ip"], dev)
+                        if version is not None:
+                            with updated_lock:
+                                updated[dev_id] = (info["ip"], version)
+            except Exception:
+                pass
 
         # 2. TCP fallback: port-scan subnet then probe with credentials
         with updated_lock:
             missing = {d["id"]: d for d in needs_scan if d["id"] not in updated}
         if missing:
-            prefix = self._local_prefix()
-            candidates = self._scan_port_6668(prefix)
+            prefixes = []
+            for dev in data:
+                try:
+                    ip = ipaddress.ip_address(dev.get("ip", ""))
+                    if ip.version == 4:
+                        prefix = ".".join(str(ip).split(".")[:3])
+                        if prefix not in prefixes:
+                            prefixes.append(prefix)
+                except ValueError:
+                    pass
+            local_prefix = self._local_prefix()
+            if local_prefix not in prefixes:
+                prefixes.append(local_prefix)
+
+            candidates = []
+            for prefix in prefixes:
+                for ip in self._scan_port_6668(prefix):
+                    if ip not in candidates:
+                        candidates.append(ip)
 
             jobs = [(ip, dev) for ip in candidates for dev in missing.values()]
 
             def probe(args):
                 ip, dev = args
-                return (dev["id"], ip) if self._probe_ip(ip, dev) else None
+                version = self._probe_ip(ip, dev)
+                return (dev["id"], ip, version) if version is not None else None
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=20) as ex:
                 for result in ex.map(probe, jobs):
                     if result:
-                        dev_id, ip = result
+                        dev_id, ip, version = result
                         with updated_lock:
                             if dev_id not in updated:
-                                updated[dev_id] = ip
+                                updated[dev_id] = (ip, version)
 
         # Write back only if something actually changed — atomic replace to avoid corruption
         changed = False
         for d in data:
-            new_ip = updated.get(d["id"])
-            if new_ip and new_ip != d.get("ip"):
+            found = updated.get(d["id"])
+            if not found:
+                continue
+            new_ip, working_version = found
+            if new_ip != d.get("ip"):
                 d["ip"] = new_ip
+                changed = True
+            version_key = "ver" if "ver" in d else "version"
+            new_version = str(working_version)
+            if d.get(version_key) != new_version:
+                d[version_key] = new_version
                 changed = True
 
         if changed:
